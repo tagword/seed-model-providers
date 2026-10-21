@@ -199,3 +199,33 @@ def test_pricing_table_structure():
                 assert buckets["off_peak"]["input_cache_hit"] == buckets["peak"]["input_cache_hit"] / 2
                 assert buckets["off_peak"]["input_cache_miss"] == buckets["peak"]["input_cache_miss"] / 2
                 assert buckets["off_peak"]["output"] == buckets["peak"]["output"] / 2
+
+
+# ── 非数值 usage 容错 ─────────────────────────────────────────
+def test_calculate_cost_non_numeric_usage_treated_as_zero():
+    """API 返回异常字段（字符串/None/缺失）不得抛异常，按 0 处理。"""
+    from datetime import datetime
+
+    now = datetime(2026, 10, 18, 3, 0)  # 周日凌晨 = off_peak
+    usage = {
+        "prompt_cache_hit_tokens": "abc",
+        "prompt_cache_miss_tokens": None,
+        "completion_tokens": "500",
+    }
+    r = calculate_cost("deepseek", "deepseek-flash", usage, now=now)
+    # 只有 completion_tokens=500 有效：500 * 4.0 / 1M
+    assert r["output_cost"] == 0.002
+    assert r["total_cost"] == 0.002
+
+
+def test_calculate_cost_all_non_numeric_returns_zero():
+    from datetime import datetime
+
+    now = datetime(2026, 10, 18, 3, 0)
+    usage = {
+        "prompt_cache_hit_tokens": "x",
+        "prompt_cache_miss_tokens": "y",
+        "completion_tokens": "z",
+    }
+    r = calculate_cost("deepseek", "deepseek-flash", usage, now=now)
+    assert r["total_cost"] == 0.0
