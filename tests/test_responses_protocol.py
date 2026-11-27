@@ -14,7 +14,6 @@ from seed_model_providers.model_providers import (
     resolve_chat_protocol,
 )
 
-
 # --- catalog ---------------------------------------------------------------
 
 def test_catalog_has_openai_responses_provider() -> None:
