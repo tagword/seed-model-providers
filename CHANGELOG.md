@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.4 (2026-11-25)
+
+- **feat(responses): 新增 OpenAI Responses API 协议支持**（协议 id `openai_responses`）
+  - `PROVIDER_CATALOG` 新增 provider `openai_responses`（label「OpenAI (Responses 协议)」），
+    默认 `base_url=https://api.openai.com/v1`，内置 gpt-5.1 / gpt-5 / gpt-5-mini / gpt-5-codex / o4-mini / o3
+  - `resolve_chat_protocol` 支持该协议；`infer_provider_from_url` 识别 `/v1/responses` 路径
+  - `apply_chat_thinking_extra_body`：注入 `reasoning: {effort, summary}`，并移除
+    Chat Completions 专用的顶层 `reasoning_effort`（Responses 端点会 400）
+  - `apply_chat_stream_options`：该协议**不注入** `stream_options`（Responses 不支持该字段），
+    usage 改由 `response.completed` 事件携带
+  - 新增 `normalize_responses_reasoning_effort()`：Responses 独有档位
+    `none|minimal|low|medium|high|xhigh`（与官方 OpenAI SDK 的 `ReasoningEffort` 一致），
+    不复用 DeepSeek 的 `max` 折算
+  - 既有 `openai` provider 保持 `chat_protocol="openai"` 不变，零回归
+- fix(pricing): 非数值 usage 字段容错，避免 ValueError
+
+## 1.0.3 (2026-11-25)
+
+- fix(pricing): 非数值 usage 字段容错，避免 ValueError
+
 ## 1.0.2 (2026-10-18)
 
 - feat(param-compat): 新增 `param_compat` 模块，处理跨供应商请求参数兼容：

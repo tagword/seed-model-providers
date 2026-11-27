@@ -238,6 +238,32 @@ PROVIDER_CATALOG: List[Dict[str, Any]] = [
         },
     },
     {
+        "id": "openai_responses",
+        "label": "OpenAI (Responses 协议)",
+        "description": "OpenAI Responses API（POST /v1/responses）；item 化输入输出，推理模型用 reasoning.effort/summary",
+        "default_base_url": "https://api.openai.com/v1",
+        "default_chat_model": "gpt-5.1",
+        "default_image_model": "",
+        "chat_protocol": "openai_responses",
+        "image_protocol": "none",
+        "capabilities": ["chat", "vision"],
+        "requires_api_key": True,
+        "models": {
+            "chat": [
+                {"id": "gpt-5.1", "label": "GPT-5.1（推理）"},
+                {"id": "gpt-5", "label": "GPT-5"},
+                {"id": "gpt-5-mini", "label": "GPT-5 mini"},
+                {"id": "gpt-5-codex", "label": "GPT-5 Codex"},
+                {"id": "o4-mini", "label": "o4-mini（推理）"},
+                {"id": "o3", "label": "o3（推理）"},
+            ],
+            "vision": [
+                {"id": "gpt-5.1", "label": "GPT-5.1（识图）"},
+                {"id": "gpt-5", "label": "GPT-5（识图）"},
+            ],
+        },
+    },
+    {
         "id": "anthropic",
         "label": "Anthropic (Claude)",
         "description": "Claude 官方 OpenAI 兼容层（base_url=https://api.anthropic.com/v1/）；扩展思考/缓存请用原生 Messages API",
@@ -867,6 +893,9 @@ def infer_provider_from_url(base_url: str) -> str:
         return "agnes"
     if "api.openai.com" in raw:
         return "openai"
+    # Responses-protocol endpoints: explicit path wins over the host.
+    if raw.endswith("/responses") or "/v1/responses" in raw:
+        return "openai_responses"
     if "openai.azure.com" in raw or ".azure.com/openai" in raw:
         return "azure_openai"
     if ":11434" in raw or "ollama" in raw:
@@ -1019,6 +1048,37 @@ def normalize_reasoning_effort(raw: Optional[str] = None) -> str:
     return "high"
 
 
+# Reasoning effort values accepted by the OpenAI Responses API.
+# "none" | "minimal" | "low" | "medium" | "high" | "xhigh"
+# (the exact subset depends on the model; unsupported values are rejected
+#  by the endpoint, so we keep the caller's choice and let the server decide).
+_RESPONSES_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
+
+
+def normalize_responses_reasoning_effort(raw: Optional[str] = None) -> str:
+    """Map UI/env reasoning effort to an OpenAI Responses ``reasoning.effort``.
+
+    Unlike :func:`normalize_reasoning_effort` (DeepSeek V4 scale, which folds
+    ``xhigh`` into ``max``), the Responses API has its own scale and keeps
+    ``minimal`` / ``xhigh`` / ``none`` distinct.
+    """
+    effort = (raw or "").strip().lower()
+    if not effort:
+        effort = _pick_default_env(
+            "medium", "LLM_REASONING_EFFORT", ("SEED_LLM_REASONING_EFFORT",)
+        ).strip().lower()
+    if effort in _RESPONSES_REASONING_EFFORTS:
+        return effort
+    # Common aliases coming from other providers' scales.
+    if effort == "max":
+        return "xhigh"
+    if effort in ("off", "disabled", "false", "0"):
+        return "none"
+    if effort in ("auto", "default", "normal"):
+        return "medium"
+    return "medium"
+
+
 # ---------------------------------------------------------------------------
 # MiniMax thinking-mode contract
 # ---------------------------------------------------------------------------
@@ -1124,6 +1184,23 @@ def apply_chat_thinking_extra_body(
 ) -> None:
     """Merge provider-specific thinking/reasoning fields into params (in place)."""
     _ = base_url  # reserved for URL-specific overrides
+
+    if chat_protocol == "openai_responses":
+        # Responses API: reasoning is an object ``{"effort": ..., "summary": ...}``.
+        # The flat top-level ``reasoning_effort`` (Chat Completions style) is
+        # rejected by the endpoint, so it must be removed.
+        params.pop("reasoning_effort", None)
+        effort = normalize_responses_reasoning_effort(reasoning_effort)
+        reasoning: Dict[str, Any] = {"effort": effort}
+        # ``summary`` controls how much of the chain-of-thought is surfaced.
+        # "auto" lets the server decide (empty for models that emit none).
+        reasoning["summary"] = _pick_default_env(
+            "auto",
+            "LLM_REASONING_SUMMARY",
+            ("SEED_LLM_REASONING_SUMMARY",),
+        )
+        extra_body["reasoning"] = reasoning
+        return
 
     if chat_protocol == "deepseek":
         # V4 思考模式：https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
@@ -1338,9 +1415,16 @@ def apply_provider_chat_headers(
 
 
 def apply_chat_stream_options(*, chat_protocol: str, params: Dict[str, Any]) -> None:
-    """Ensure streaming requests can return final ``usage`` (OpenAI stream_options)."""
-    _ = chat_protocol
+    """Ensure streaming requests can return final ``usage`` (OpenAI stream_options).
+
+    The Responses protocol (``POST /v1/responses``) has no ``stream_options``
+    field — sending it returns HTTP 400 "unknown parameter".  Usage is instead
+    delivered by the ``response.completed`` event, so we must not inject it.
+    """
     if not params.get("stream"):
+        return
+    if chat_protocol == "openai_responses":
+        params.pop("stream_options", None)
         return
     opts = params.get("stream_options")
     if not isinstance(opts, dict):

@@ -51,6 +51,7 @@ from seed_model_providers.model_providers import (
     apply_provider_chat_headers,
     should_send_reasoning_content,
     normalize_reasoning_effort,
+    normalize_responses_reasoning_effort,
     normalize_minimax_reasoning_effort,
     minimax_forces_thinking,
     minimax_forces_reasoning_split,
@@ -131,6 +132,7 @@ __all__ = [
     "apply_provider_chat_headers",
     "should_send_reasoning_content",
     "normalize_reasoning_effort",
+    "normalize_responses_reasoning_effort",
     "normalize_minimax_reasoning_effort",
     "minimax_forces_thinking",
     "minimax_forces_reasoning_split",
@@ -171,4 +173,4 @@ __all__ = [
     "format_cost",
 ]
 
-__version__ = "1.0.0"
+__version__ = "1.0.4"
