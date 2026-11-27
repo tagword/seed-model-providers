@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.5 (2026-11-25)
+
+- fix(responses): `openai_responses` 纳入 `_FULL_REASONING_ECHO_PROTOCOLS`
+  - Responses 协议把上一轮的推理作为 `reasoning` input item 传递；此前
+    `should_send_reasoning_content()` 对该协议返回 False，导致出站清洗时
+    `reasoning_content` 被丢弃
+  - 后果：当 reasoning item 紧邻 function_call 时，服务端以
+    「provided without its required following item」拒绝请求
+  - 修复后 reasoning summary 可正常回放；seed 侧另有「剥离 reasoning 重试一次」
+    的兜底降级路径
+
 ## 1.0.4 (2026-11-25)
 
 - **feat(responses): 新增 OpenAI Responses API 协议支持**（协议 id `openai_responses`）

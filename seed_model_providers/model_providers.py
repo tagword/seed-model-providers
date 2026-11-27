@@ -971,7 +971,15 @@ def uses_deepseek_chat_protocol(*, provider: str = "", base_url: str = "") -> bo
 
 
 # Protocols that echo assistant reasoning_content on every turn (thinking models).
-_FULL_REASONING_ECHO_PROTOCOLS = frozenset({"deepseek", "dashscope", "moonshot", "zhipu"})
+#
+# ``openai_responses`` is included because the Responses protocol carries the
+# previous turn's reasoning as a ``reasoning`` input item.  Without it the
+# request is rejected when a reasoning item immediately preceded a function
+# call ("provided without its required following item"), so the reasoning
+# summary must survive the outbound message cleaning.
+_FULL_REASONING_ECHO_PROTOCOLS = frozenset(
+    {"deepseek", "dashscope", "moonshot", "zhipu", "openai_responses"}
+)
 
 
 def uses_full_reasoning_content_echo(*, chat_protocol: str, base_url: str = "") -> bool:
