@@ -17,6 +17,9 @@ Use::
 from seed_model_providers.model_providers import (
     # Catalog / metadata
     USE_TYPE_LABELS,
+    CAPABILITY_FLAGS,
+    normalize_capabilities,
+    preset_capabilities,
     PROVIDER_CATALOG,
     list_provider_catalog,
     provider_requires_api_key,
@@ -101,6 +104,9 @@ from seed_model_providers.net import (
 
 __all__ = [
     "USE_TYPE_LABELS",
+    "CAPABILITY_FLAGS",
+    "normalize_capabilities",
+    "preset_capabilities",
     "PROVIDER_CATALOG",
     "list_provider_catalog",
     "provider_requires_api_key",

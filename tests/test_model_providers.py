@@ -606,3 +606,53 @@ def test_materialize_preset_from_form_deepseek_chat() -> None:
         }
     )
     assert legacy["model"] == "deepseek-flash"
+
+
+def test_materialize_explicit_use_type_not_overridden_by_catalog() -> None:
+    """复制 chat 模型改作识图：显式 use_type 优先于目录推断。"""
+    from seed_model_providers import materialize_preset_from_form
+
+    out = materialize_preset_from_form(
+        {"provider": "minimax", "model": "minimax-m3", "use_type": "vision", "api_key": "k"}
+    )
+    assert out["use_type"] == "vision"
+    assert out["supports_vision"] is True
+    assert out["capabilities"] == ["vision", "chat"]
+
+
+def test_materialize_multi_capabilities() -> None:
+    """一个模型一份配置，能力多选（chat + vision）。"""
+    from seed_model_providers import materialize_preset_from_form
+
+    out = materialize_preset_from_form(
+        {
+            "provider": "deepseek",
+            "model": "deepseek-flash",
+            "capabilities": ["chat", "vision"],
+            "api_key": "k",
+        }
+    )
+    assert out["capabilities"] == ["chat", "vision"]
+    # 主用途（兼容字段）：优先非 chat 能力（与 UI collectPresetPayload 一致）
+    assert out["use_type"] == "vision"
+    assert out["supports_vision"] is True
+    assert out["supports_image_gen"] is False
+
+
+def test_preset_capabilities_legacy_single_use_type() -> None:
+    from seed_model_providers import preset_capabilities
+
+    assert preset_capabilities({"use_type": "chat"}) == ["chat"]
+    assert preset_capabilities({"use_type": "image", "supports_image_gen": True}) == [
+        "image",
+        "chat",
+    ]
+    assert preset_capabilities({"capabilities": ["chat", "vision"]}) == ["chat", "vision"]
+
+
+def test_preset_display_fields_exposes_capabilities() -> None:
+    from seed_model_providers import preset_display_fields
+
+    fields = preset_display_fields({"provider": "minimax", "model": "minimax-m3", "use_type": "vision"})
+    assert "vision" in fields["capabilities"]
+    assert fields["use_type"] == "vision"

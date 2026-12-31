@@ -103,6 +103,66 @@ USE_TYPE_LABELS: Dict[str, str] = {
     "video_gen": "视频生成",
 }
 
+# capability key -> supports_* flag on a preset dict.
+# 一个模型可以同时支持多个能力（如 chat + vision），不再互斥。
+CAPABILITY_FLAGS: Dict[str, str] = {
+    "chat": "",
+    "vision": "supports_vision",
+    "image": "supports_image_gen",
+    "audio": "supports_audio",
+    "speech": "supports_speech",
+    "music": "supports_music",
+    "video_gen": "supports_video_gen",
+}
+
+
+def normalize_capabilities(raw: Any) -> List[str]:
+    """把表单/存储里的能力列表规范化：去重、保序、只保留已知 use_type。"""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        items = [x.strip() for x in raw.split(",")]
+    elif isinstance(raw, (list, tuple, set)):
+        items = [str(x).strip() for x in raw]
+    else:
+        return []
+    out: List[str] = []
+    for it in items:
+        low = it.lower()
+        if low in USE_TYPE_LABELS and low not in out:
+            out.append(low)
+    return out
+
+
+def preset_capabilities(preset: Dict[str, Any]) -> List[str]:
+    """读取一个 preset 支持的能力（兼容老数据：只有 use_type / supports_* 单值）。"""
+    caps = normalize_capabilities(preset.get("capabilities"))
+    for ut, flag in CAPABILITY_FLAGS.items():
+        if flag and preset.get(flag) is True and ut not in caps:
+            caps.append(ut)
+    if not caps:
+        ut = str(preset.get("use_type") or "").strip().lower()
+        caps = [ut] if ut in USE_TYPE_LABELS else ["chat"]
+    # 对话模型天然可聊天：任何带 supports_* 的 preset 都隐含 chat 能力
+    if any(flag and preset.get(flag) is True for flag in CAPABILITY_FLAGS.values()) and "chat" not in caps:
+        caps.append("chat")
+    return caps
+
+
+def _apply_preset_capabilities(out: Dict[str, Any], capabilities: List[str]) -> None:
+    """写入 capabilities 列表 + 对应的多个 supports_* 布尔（解除互斥）。"""
+    caps = normalize_capabilities(capabilities) or ["chat"]
+    # 对话模型天然可聊天：带任何 supports_* 的 preset 都隐含 chat 能力
+    if any(c in CAPABILITY_FLAGS and CAPABILITY_FLAGS[c] for c in caps) and "chat" not in caps:
+        caps.append("chat")
+    out["capabilities"] = caps
+    # 主用途（兼容字段）：优先非 chat 能力，否则 chat
+    out["use_type"] = next((c for c in caps if c != "chat"), "chat")
+    for ut, flag in CAPABILITY_FLAGS.items():
+        if flag:
+            out[flag] = ut in caps
+
+
 # 各服务商固定模型列表（Web 下拉选择；保存时自动写入 base_url / supports_*）
 PROVIDER_CATALOG: List[Dict[str, Any]] = [
     {
@@ -572,9 +632,14 @@ def list_models_for_provider(provider_id: str, use_type: str) -> List[Dict[str, 
 
 
 def infer_preset_use_type(preset: Dict[str, Any]) -> str:
+    """主用途（兼容字段）：优先显式 use_type，其次 capabilities 首个非 chat 能力。"""
     ut = str(preset.get("use_type") or "").strip().lower()
     if ut in USE_TYPE_LABELS:
         return ut
+    caps = normalize_capabilities(preset.get("capabilities"))
+    for c in caps:
+        if c != "chat":
+            return c
     if preset.get("supports_image_gen") is True:
         return "image"
     if preset.get("supports_audio") is True:
@@ -716,60 +781,36 @@ def normalize_volcengine_image_model(model: str) -> str:
 
 
 def _apply_preset_use_type(out: Dict[str, Any], use_type: str) -> None:
-    """Write use_type and mutually-exclusive supports_* flags onto preset dict."""
-    out["use_type"] = use_type
-    out["supports_vision"] = use_type == "vision"
-    out["supports_image_gen"] = use_type == "image"
-    out["supports_audio"] = use_type == "audio"
-    out["supports_speech"] = use_type == "speech"
-    out["supports_music"] = use_type == "music"
-    out["supports_video_gen"] = use_type == "video_gen"
-    if use_type == "chat":
-        out["supports_vision"] = False
-        out["supports_image_gen"] = False
-        out["supports_audio"] = False
-        out["supports_speech"] = False
-        out["supports_music"] = False
-        out["supports_video_gen"] = False
-    elif use_type == "speech":
-        out["supports_vision"] = False
-        out["supports_image_gen"] = False
-        out["supports_audio"] = False
-        out["supports_speech"] = True
-        out["supports_music"] = False
-        out["supports_video_gen"] = False
-    elif use_type == "music":
-        out["supports_vision"] = False
-        out["supports_image_gen"] = False
-        out["supports_audio"] = False
-        out["supports_speech"] = False
-        out["supports_music"] = True
-        out["supports_video_gen"] = False
-    elif use_type == "video_gen":
-        out["supports_vision"] = False
-        out["supports_image_gen"] = False
-        out["supports_audio"] = False
-        out["supports_speech"] = False
-        out["supports_music"] = False
-        out["supports_video_gen"] = True
+    """兼容入口：按单一 use_type 写入 capabilities + supports_*。"""
+    _apply_preset_capabilities(out, [use_type])
 
 
-def _resolve_form_use_type(body: Dict[str, Any], provider: str, model: str) -> str:
+def _resolve_form_capabilities(body: Dict[str, Any], provider: str, model: str) -> List[str]:
+    """表单能力解析。
+
+    优先级：显式 ``capabilities`` 列表 > 显式 ``use_type`` > 目录推断 > chat。
+    显式能力始终保留（用户自定义多模态模型），目录推断只作 fallback。
+    """
+    caps = normalize_capabilities(body.get("capabilities"))
+    if caps:
+        return caps
+    explicit = str(body.get("use_type") or "").strip().lower()
+    if explicit in USE_TYPE_LABELS:
+        return [explicit]
     inferred_ut = infer_use_type_for_provider_model(provider, model)
-    use_type = (
-        inferred_ut
-        or str(body.get("use_type") or infer_preset_use_type(body)).strip().lower()
-    )
+    use_type = inferred_ut or infer_preset_use_type(body)
     if use_type not in USE_TYPE_LABELS:
         use_type = "chat"
-    return use_type
+    return [use_type]
 
 
 def materialize_preset_from_form(body: Dict[str, Any]) -> Dict[str, Any]:
     """
-    简易表单：provider + use_type + model + api_key (+ name/id)
-    → 完整 preset（base_url、supports_* 由目录填充）。
-    ``provider=custom`` 或 ``advanced=true`` 时保留手填字段，仍写入 use_type / supports_*。
+    表单：provider + capabilities(多选) + model + api_key (+ name/id)
+    → 完整 preset（base_url、capabilities、多个 supports_* 由目录填充）。
+
+    兼容：只给 ``use_type``（单值）时视作 ``capabilities=[use_type]``。
+    ``provider=custom`` 或 ``advanced=true`` 时保留手填字段，仍写入 capabilities / supports_*。
     """
     out = dict(body)
     provider = normalize_provider_id(str(body.get("provider") or ""))
@@ -780,7 +821,7 @@ def materialize_preset_from_form(body: Dict[str, Any]) -> Dict[str, Any]:
         out["provider"] = provider or "custom"
         model = str(out.get("model") or "").strip()
         out["model"] = model
-        use_type = _resolve_form_use_type(body, out["provider"], model)
+        caps_list = _resolve_form_capabilities(body, out["provider"], model)
         spec = get_provider_spec(out["provider"])
         base_url = str(out.get("base_url") or "").strip().rstrip("/")
         if not base_url:
@@ -788,36 +829,38 @@ def materialize_preset_from_form(body: Dict[str, Any]) -> Dict[str, Any]:
         out["base_url"] = base_url
         raw_auth = str(out.get("auth_scheme") if out.get("auth_scheme") is not None else body.get("auth_scheme") or "Bearer").strip()
         out["auth_scheme"] = raw_auth if raw_auth and raw_auth.lower() != "none" else ""
-        _apply_preset_use_type(out, use_type)
+        _apply_preset_capabilities(out, caps_list)
         out["name"] = preset_auto_name(out["provider"], model)
         if not str(out.get("id") or "").strip():
             out["id"] = preset_auto_id(out["provider"], model)
         return out
 
     model = str(body.get("model") or "").strip()
-    inferred_ut = infer_use_type_for_provider_model(provider, model)
-    use_type = (
-        inferred_ut
-        or str(body.get("use_type") or infer_preset_use_type(body)).strip().lower()
+    caps_list = _resolve_form_capabilities(body, provider, model)
+    primary = caps_list[0] if caps_list else "chat"
+    explicit_caps = normalize_capabilities(body.get("capabilities")) or (
+        [str(body.get("use_type")).strip().lower()]
+        if str(body.get("use_type") or "").strip().lower() in USE_TYPE_LABELS
+        else []
     )
-    if use_type not in USE_TYPE_LABELS:
-        use_type = "chat"
 
     spec = get_provider_spec(provider)
-    caps = set(spec.get("capabilities") or [])
-    if use_type not in caps and use_type != "chat":
-        # 不支持的能力回退到 chat
-        use_type = "chat" if "chat" in caps else next(iter(caps), "chat")
-    if provider == "deepseek" and use_type == "chat":
+    declared = set(spec.get("capabilities") or [])
+    if not explicit_caps and primary not in declared and primary != "chat":
+        # 推断出的能力不在 provider 目录内 → 回退到 chat
+        primary = "chat" if "chat" in declared else next(iter(declared), "chat")
+        caps_list = [primary]
+
+    if provider == "deepseek" and primary == "chat":
         model = normalize_deepseek_chat_model(model)
-    if provider == "volcengine" and use_type == "image":
+    if provider == "volcengine" and primary == "image":
         model = normalize_volcengine_image_model(model)
-    allowed = {m["id"] for m in list_models_for_provider(provider, use_type)}
+    allowed = {m["id"] for m in list_models_for_provider(provider, primary)}
     if allowed and model not in allowed:
-        model = _default_model_id(spec, use_type)
+        model = _default_model_id(spec, primary)
     if not model:
-        model = _default_model_id(spec, use_type)
-    if provider == "volcengine" and use_type == "image":
+        model = _default_model_id(spec, primary)
+    if provider == "volcengine" and primary == "image":
         model = normalize_volcengine_image_model(model)
 
     base_url = str(spec.get("default_base_url") or "").strip().rstrip("/")
@@ -832,7 +875,7 @@ def materialize_preset_from_form(body: Dict[str, Any]) -> Dict[str, Any]:
             "auth_scheme": str(body.get("auth_scheme") or "Bearer").strip() or "Bearer",
         }
     )
-    _apply_preset_use_type(out, use_type)
+    _apply_preset_capabilities(out, caps_list)
     out["name"] = preset_auto_name(provider, model)
     if not str(out.get("id") or "").strip():
         out["id"] = preset_auto_id(provider, model)
@@ -995,14 +1038,21 @@ def preset_display_fields(preset: Dict[str, Any]) -> Dict[str, str]:
     effective = resolve_provider_for_preset(preset)
     spec = get_provider_spec(effective)
     label = str(spec.get("label") or effective or "OpenAI 兼容")
+    caps = preset_capabilities(preset)
     use_type = infer_preset_use_type(preset)
     model_id = str(preset.get("model") or "")
+    # 多能力时标签显示「对话 / 识图」而非单一主用途
+    if len(caps) > 1:
+        use_type_label = " / ".join(USE_TYPE_LABELS.get(c, c) for c in caps)
+    else:
+        use_type_label = USE_TYPE_LABELS.get(use_type, use_type)
     return {
         "provider_effective": effective,
         "provider_label": label,
         "provider_stored": stored,
         "use_type": use_type,
-        "use_type_label": USE_TYPE_LABELS.get(use_type, use_type),
+        "use_type_label": use_type_label,
+        "capabilities": caps,
         "model_label": model_label_for_provider(effective, use_type, model_id) if model_id else "",
     }
 
@@ -1016,6 +1066,8 @@ def enrich_presets_for_ui(presets: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         row = dict(p)
         row.update(preset_display_fields(row))
         row["name"] = preset_display_name(row)
+        # 多能力：UI 直接读 capabilities（老数据只有 supports_* 也从 flags 回推）
+        row["capabilities"] = preset_capabilities(row)
         out.append(row)
     return out
 
