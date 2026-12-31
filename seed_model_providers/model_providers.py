@@ -143,18 +143,13 @@ def preset_capabilities(preset: Dict[str, Any]) -> List[str]:
     if not caps:
         ut = str(preset.get("use_type") or "").strip().lower()
         caps = [ut] if ut in USE_TYPE_LABELS else ["chat"]
-    # 对话模型天然可聊天：任何带 supports_* 的 preset 都隐含 chat 能力
-    if any(flag and preset.get(flag) is True for flag in CAPABILITY_FLAGS.values()) and "chat" not in caps:
-        caps.append("chat")
+    # 能力 = 用户勾选的那些，不做任何隐式补齐（未勾选的能力不显示徽标）
     return caps
 
 
 def _apply_preset_capabilities(out: Dict[str, Any], capabilities: List[str]) -> None:
     """写入 capabilities 列表 + 对应的多个 supports_* 布尔（解除互斥）。"""
     caps = normalize_capabilities(capabilities) or ["chat"]
-    # 对话模型天然可聊天：带任何 supports_* 的 preset 都隐含 chat 能力
-    if any(c in CAPABILITY_FLAGS and CAPABILITY_FLAGS[c] for c in caps) and "chat" not in caps:
-        caps.append("chat")
     out["capabilities"] = caps
     # 主用途（兼容字段）：优先非 chat 能力，否则 chat
     out["use_type"] = next((c for c in caps if c != "chat"), "chat")

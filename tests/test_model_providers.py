@@ -617,7 +617,8 @@ def test_materialize_explicit_use_type_not_overridden_by_catalog() -> None:
     )
     assert out["use_type"] == "vision"
     assert out["supports_vision"] is True
-    assert out["capabilities"] == ["vision", "chat"]
+    # 只勾了识图 → capabilities 只有 vision（不隐式补 chat，未勾选的能力不出徽标）
+    assert out["capabilities"] == ["vision"]
 
 
 def test_materialize_multi_capabilities() -> None:
@@ -643,10 +644,7 @@ def test_preset_capabilities_legacy_single_use_type() -> None:
     from seed_model_providers import preset_capabilities
 
     assert preset_capabilities({"use_type": "chat"}) == ["chat"]
-    assert preset_capabilities({"use_type": "image", "supports_image_gen": True}) == [
-        "image",
-        "chat",
-    ]
+    assert preset_capabilities({"use_type": "image", "supports_image_gen": True}) == ["image"]
     assert preset_capabilities({"capabilities": ["chat", "vision"]}) == ["chat", "vision"]
 
 

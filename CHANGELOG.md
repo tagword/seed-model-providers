@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **feat(presets)：preset 多能力 —— `capabilities` 列表，解除 `use_type` 单值互斥**
+  - 新增 `CAPABILITY_FLAGS` / `normalize_capabilities` / `preset_capabilities`；
+    `materialize_preset_from_form` 输出 `capabilities` 数组 + 多个 `supports_*`
+  - 优先级：显式 `capabilities` > `use_type` > 目录推断 > `chat`；`use_type` 保留为兼容主用途（优先非 chat）
+  - 不再隐式补 `chat`：只勾了别的能力时 capability 就只有勾的那些（前端徽标只显示实际勾选的能力）
+  - 测试：`tests/test_model_providers.py`
+
 ## 1.0.5 (2026-11-25)
 
 - fix(responses): `openai_responses` 纳入 `_FULL_REASONING_ECHO_PROTOCOLS`
