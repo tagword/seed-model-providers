@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.6 (2026-12-31)
 
 - **feat(presets)：preset 多能力 —— `capabilities` 列表，解除 `use_type` 单值互斥**
   - 新增 `CAPABILITY_FLAGS` / `normalize_capabilities` / `preset_capabilities`；
